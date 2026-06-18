@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DNS Server Dashboard</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
+      background: #0a0a0a;
+      color: #00ff41;
+      padding: 24px;
+      min-height: 100vh;
+      position: relative;
+    }
+
+    /* ── CRT scanline overlay ─────────────────────── */
+    body::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 2px,
+        rgba(0,0,0,0.08) 2px,
+        rgba(0,0,0,0.08) 4px
+      );
+      pointer-events: none;
+      z-index: 9999;
+    }
+
+    /* ── glow utilities ───────────────────────────── */
+    .glow-amber { text-shadow: 0 0 6px #ffb347, 0 0 12px #ffb34760; }
+    .glow-red  { text-shadow: 0 0 6px #ff4444, 0 0 12px #ff444460; }
+
+    /* ── header ───────────────────────────────────── */
+    .header {
+      margin-bottom: 28px;
+      border-bottom: 1px solid #00ff4133;
+      padding-bottom: 14px;
+    }
+    .header .ascii-art {
+      color: #00ff4180;
+      font-size: 0.78rem;
+      line-height: 1.25;
+      white-space: pre;
+      margin-bottom: 12px;
+    }
+    .header .title {
+      font-size: 1.2rem;
+      font-weight: 700;
+      color: #00ff41;
+    }
+    .header .title .prompt { color: #ffb347; }
+    .header .subtitle {
+      font-size: 0.7rem;
+      color: #00ff4166;
+      margin-top: 4px;
+    }
+
+    /* ── stat cards ───────────────────────────────── */
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+
+    .card {
+      background: #0c0c0c;
+      border: 1px solid #00ff4122;
+      padding: 16px 18px;
+      position: relative;
+    }
+    .card::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 1px;
+      background: #00ff4144;
+    }
+    .card .label {
+      font-size: 0.6rem;
+      color: #00ff4166;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 8px;
+    }
+    .card .value {
+      font-size: 1.8rem;
+      font-weight: 700;
+    }
+    .card .unit {
+      font-size: 0.65rem;
+      color: #00ff4166;
+      margin-left: 2px;
+    }
+
+    .card.white   .value { color: #e0e0e0; }
+    .card.blue    .value { color: #00ccff; }
+    .card.green   .value { color: #00ff41; }
+    .card.yellow  .value { color: #ffb347; }
+    .card.red     .value { color: #ff4444; }
+
+    /* ── section header ───────────────────────────── */
+    .section-title {
+      font-size: 0.7rem;
+      font-weight: 700;
+      color: #ffb347;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      margin-bottom: 12px;
+    }
+    .section-title::before { content: "┌─ "; color: #ffb34766; }
+    .section-title::after  { content: " ─┐"; color: #ffb34766; }
+
+    /* ── query box ────────────────────────────────── */
+    .query-box {
+      background: #0c0c0c;
+      border: 1px solid #00ff4122;
+      padding: 20px 24px;
+      margin-bottom: 28px;
+    }
+
+    .query-row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .prompt-prefix {
+      color: #ffb347;
+      font-size: 0.85rem;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .query-row input {
+      background: transparent;
+      border: none;
+      border-bottom: 1px dashed #00ff4133;
+      color: #00ff41;
+      font-size: 0.85rem;
+      padding: 7px 4px;
+      outline: none;
+      font-family: inherit;
+      caret-color: #00ff41;
+      transition: border-color 0.2s;
+    }
+    .query-row input:focus { border-bottom-color: #00ff41; }
+    .query-row input::placeholder { color: #00ff4122; }
+
+    #q-server {
+      width: 160px;
+      flex-shrink: 0;
+    }
+    #q-domain {
+      flex: 1;
+      min-width: 180px;
+    }
+
+    .query-row select {
+      background: #0c0c0c;
+      border: 1px solid #00ff4133;
+      color: #00ff41;
+      font-size: 0.8rem;
+      padding: 7px 10px;
+      outline: none;
+      font-family: inherit;
+      cursor: pointer;
+      appearance: none;
+    }
+    .query-row select:focus { border-color: #00ff41; }
+    .query-row select option { background: #0c0c0c; color: #00ff41; }
+
+    /* ── DNSSEC toggle ───────────────────────────── */
+    .dnssec-toggle-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px dashed #00ff4118;
+    }
+    .dnssec-toggle-row label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      font-size: 0.72rem;
+      color: #00ff4188;
+      user-select: none;
+      transition: color 0.2s;
+    }
+    .dnssec-toggle-row label.active { color: #ffb347; text-shadow: 0 0 6px #ffb34740; }
+    .dnssec-toggle-row input { display: none; }
+    .dnssec-toggle-indicator {
+      width: 32px; height: 16px;
+      border-radius: 8px;
+      background: #00ff411a;
+      border: 1px solid #00ff4122;
+      position: relative;
+      transition: all 0.25s;
+    }
+    .dnssec-toggle-indicator::after {
+      content: "";
+      position: absolute;
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: #666;
+      top: 2px; left: 3px;
+      transition: all 0.25s;
+    }
+    .dnssec-toggle-row label.active .dnssec-toggle-indicator {
+      background: #ffb34722;
+      border-color: #ffb347;
+      box-shadow: 0 0 8px #ffb34740;
+    }
+    .dnssec-toggle-row label.active .dnssec-toggle-indicator::after {
+      background: #ffb347;
+      left: 17px;
+      box-shadow: 0 0 4px #ffb347;
+    }
+
+    /* ── DNSSEC panel ─────────────────────────────── */
+    .dnssec-panel {
+      display: none;
+      margin-top: 16px;
+      border: 1px solid #00ff4122;
+      background: #0a0a0a;
+    }
+    .dnssec-panel-header {
+      font-size: 0.62rem;
+      font-weight: 700;
+      color: #ffb347;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      padding: 10px 14px;
+      border-bottom: 1px solid #00ff411a;
+      background: #0c0c0c;
+    }
+    .dnssec-panel-header::before { content: "[DNSSEC] "; color: #ffb34766; }
+
+    /* verification pipeline stepper */
+    .dnssec-pipeline {
+      padding: 14px 18px;
+    }
+    .dnssec-step {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-bottom: 10px;
+    }
+    .dnssec-step:last-child { margin-bottom: 0; }
+    .dnssec-step-num {
+      width: 28px; height: 28px;
+      border-radius: 50%;
+      border: 1px solid;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.65rem;
+      font-weight: 700;
+      flex-shrink: 0;
+      background: #0a0a0a;
+    }
+    .dnssec-step.ok    .dnssec-step-num { color: #00ff41; border-color: #00ff41; text-shadow: 0 0 6px #00ff4140; }
+    .dnssec-step.fail  .dnssec-step-num { color: #ff4444; border-color: #ff4444; text-shadow: 0 0 6px #ff444440; }
+    .dnssec-step.warn  .dnssec-step-num { color: #ffb347; border-color: #ffb347; text-shadow: 0 0 6px #ffb34740; }
+    .dnssec-step.dim   .dnssec-step-num { color: #00ff4166; border-color: #00ff4133; }
+    .dnssec-step.active .dnssec-step-num { color: #00ff41; border-color: #00ff41; }
+    .dnssec-step-body {
+      flex: 1;
+      padding-top: 4px;
+    }
+    .dnssec-step-title {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.68rem;
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
+    .dnssec-step.ok    .dnssec-step-title { color: #00ff41; }
+    .dnssec-step.fail  .dnssec-step-title { color: #ff4444; }
+    .dnssec-step.warn  .dnssec-step-title { color: #ffb347; }
+    .dnssec-step.dim   .dnssec-step-title { color: #00ff4166; }
+    .dnssec-step.active .dnssec-step-title { color: #00ff41; }
+    .dnssec-step-detail {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.6rem;
+      color: #00ff4166;
+    }
+
+    /* record badges in panel */
+    .dnssec-badges {
+      display: flex;
+      gap: 10px;
+      padding: 8px 18px 14px;
+      flex-wrap: wrap;
+    }
+    .dnssec-badge {
+      font-size: 0.6rem;
+      font-weight: 700;
+      padding: 5px 10px;
+      border: 1px solid;
+      letter-spacing: 0.06em;
+    }
+    .dnssec-badge.rrsig  { color: #00ccff; border-color: #00ccff44; }
+    .dnssec-badge.dnskey { color: #ffb347; border-color: #ffb34744; }
+    .dnssec-badge.ds     { color: #e0e0e0; border-color: #e0e0e044; }
+    .dnssec-badge.nsec   { color: #888;    border-color: #88888844; }
+    .dnssec-badge.alg    { color: #00ff41; border-color: #00ff4144; }
+    .dnssec-badge.signer { color: #ffb347; border-color: #ffb34744; }
+
+    /* verification status box */
+    .dnssec-status-box {
+      margin: 0 14px 14px;
+      padding: 12px 16px;
+      border: 1px solid;
+      font-size: 0.72rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .dnssec-status-box.PASS     { color: #00ff41; border-color: #00ff41; background: #00ff4108; text-shadow: 0 0 8px #00ff4140; }
+    .dnssec-status-box.BOGUS    { color: #ff4444; border-color: #ff4444; background: #ff444408; text-shadow: 0 0 8px #ff444440; }
+    .dnssec-status-box.INSECURE { color: #888;    border-color: #888;    background: #88888808; }
+    .dnssec-status-box.INDETERMINATE { color: #ffb347; border-color: #ffb347; background: #ffb34708; text-shadow: 0 0 8px #ffb34740; }
+    .dnssec-status-box.ERROR    { color: #ff4444; border-color: #ff4444; background: #ff444408; }
+    .dnssec-status-box.NODATA   { color: #aaa;    border-color: #888;    background: #88888808; }
+
+    .dnssec-status-icon {
+      font-size: 1.2rem;
+      flex-shrink: 0;
+    }
+    .dnssec-status-detail {
+      font-size: 0.62rem;
+      font-weight: 400;
+      opacity: 0.7;
+      margin-top: 2px;
+    }
+
+    /* trust chain diagram */
+    .dnssec-chain {
+      padding: 10px 18px 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .chain-title {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.6rem;
+      font-weight: 700;
+      color: #ffb34766;
+      text-align: center;
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    .chain-node {
+      padding: 8px 20px;
+      border: 1px solid;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.62rem;
+      font-weight: 700;
+      text-align: center;
+    }
+    .chain-node.root   { color: #ffb347; border-color: #ffb34744; }
+    .chain-node.tld    { color: #00ff41; border-color: #00ff4144; }
+    .chain-node.zone   { color: #00ccff; border-color: #00ccff44; text-shadow: 0 0 6px #00ccff40; }
+    .chain-node.record { color: #00ff41; border-color: #00ff41; text-shadow: 0 0 8px #00ff4140; }
+    .chain-arrow {
+      color: #00ff4155;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.7rem;
+      text-align: center;
+      padding: 2px 0;
+    }
+    .chain-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.52rem;
+      color: #00ff4133;
+      text-align: center;
+      margin-top: 2px;
+    }
+
+    .query-row button {
+      background: transparent;
+      border: 1px solid #00ff41;
+      color: #00ff41;
+      font-size: 0.8rem;
+      font-family: inherit;
+      font-weight: 700;
+      padding: 8px 20px;
+      cursor: pointer;
+      letter-spacing: 0.06em;
+      transition: all 0.15s;
+      text-transform: uppercase;
+    }
+    .query-row button:hover {
+      background: #00ff41;
+      color: #0a0a0a;
+      box-shadow: 0 0 12px #00ff4180;
+    }
+    .query-row button:disabled {
+      border-color: #00ff4133;
+      color: #00ff4133;
+      background: transparent;
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+
+    /* ── result area ──────────────────────────────── */
+    #result-area {
+      margin-top: 16px;
+      display: none;
+      border: 1px solid #00ff411a;
+      padding: 14px;
+    }
+
+    .result-meta {
+      font-size: 0.7rem;
+      color: #00ff4188;
+      margin-bottom: 10px;
+    }
+
+    .blocked-banner {
+      background: #1a0000;
+      border: 1px solid #ff4444;
+      color: #ff4444;
+      font-weight: 700;
+      font-size: 0.75rem;
+      padding: 10px 14px;
+      margin-bottom: 10px;
+      text-shadow: 0 0 8px #ff444460;
+      display: none;
+    }
+    .blocked-banner::before { content: "[!] "; }
+
+    .result-table-wrap table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.72rem;
+    }
+
+    .result-table-wrap thead th {
+      background: #0a0a0a;
+      color: #ffb347;
+      text-align: left;
+      padding: 6px 10px;
+      font-size: 0.6rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      border-bottom: 1px solid #00ff4133;
+    }
+
+    .result-table-wrap tbody tr { border-bottom: 1px solid #00ff410d; }
+    .result-table-wrap tbody td { padding: 6px 10px; }
+
+    .section-label {
+      font-size: 0.6rem;
+      font-weight: 700;
+      color: #00ff4166;
+      text-transform: uppercase;
+      padding: 5px 10px;
+      background: #0a0a0a;
+      border-bottom: 1px solid #00ff4118;
+      letter-spacing: 0.08em;
+    }
+
+    /* ── log table ────────────────────────────────── */
+    .table-wrap {
+      background: #0c0c0c;
+      border: 1px solid #00ff4122;
+    }
+
+    .table-wrap table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.7rem;
+    }
+
+    .table-wrap thead th {
+      background: #0a0a0a;
+      color: #ffb347;
+      text-align: left;
+      padding: 9px 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      font-size: 0.62rem;
+      border-bottom: 1px solid #00ff4133;
+    }
+
+    .table-wrap tbody tr {
+      border-bottom: 1px solid #00ff410d;
+      transition: background 0.12s;
+    }
+    .table-wrap tbody tr:hover { background: #00ff4108; }
+
+    .table-wrap tbody td {
+      padding: 7px 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 280px;
+    }
+
+    /* ── source badges ────────────────────────────── */
+    .badge {
+      display: inline-block;
+      font-size: 0.6rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+    }
+    .badge-upstream::before { content: "["; color: #00ccff66; }
+    .badge-upstream::after  { content: "]"; color: #00ccff66; }
+    .badge-upstream { color: #00ccff; }
+    .badge-cache::before { content: "["; color: #00ff4166; }
+    .badge-cache::after  { content: "]"; color: #00ff4166; }
+    .badge-cache    { color: #00ff41; }
+    .badge-blocked::before { content: "["; color: #ff444466; }
+    .badge-blocked::after  { content: "]"; color: #ff444466; }
+    .badge-blocked  { color: #ff4444; }
+    .badge-lb::before { content: "["; color: #00ff4166; }
+    .badge-lb::after  { content: "]"; color: #00ff4166; }
+    .badge-lb       { color: #ffb347; }
+
+    /* ── status indicator ─────────────────────────── */
+    .status-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .cursor-blink {
+      display: inline-block;
+      width: 9px; height: 16px;
+      background: #00ff41;
+      animation: blink 1s step-end infinite;
+      vertical-align: middle;
+      box-shadow: 0 0 8px #00ff4180;
+    }
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0; }
+    }
+
+    /* ── footer ───────────────────────────────────── */
+    .footer {
+      margin-top: 16px;
+      font-size: 0.6rem;
+      color: #00ff4122;
+      text-align: right;
+    }
+    .footer::before { content: "> "; }
+
+    /* ── responsive ───────────────────────────────── */
+    @media (max-width: 900px) {
+      .cards { grid-template-columns: repeat(3, 1fr); }
+    }
+    @media (max-width: 600px) {
+      .cards { grid-template-columns: repeat(2, 1fr); }
+      body { padding: 12px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- header -->
+  <div class="header">
+    <div class="ascii-art">
+   ____  _   _ ____    ____                            _
+  |  _ \| \ | / ___|  / ___|  ___ _ ____   _____ _ __| |_ ___ _ __
+  | | | |  \| \___ \  \___ \ / _ \ '__\ \ / / _ \ '__| __/ _ \ '__|
+  | |_| | |\  |___) |  ___) |  __/ |   \ V /  __/ |  | ||  __/ |
+  |____/|_| \_|____/  |____/ \___|_|    \_/ \___|_|   \__\___|_|
+    </div>
+    <div class="title"><span class="prompt">root@dns</span>:<span style="color:#00ff41">~</span># ./dashboard<span class="cursor-blink"></span></div>
+    <div class="subtitle" id="service-status">// connecting...</div>
+  </div>
+
+  <!-- stat cards -->
+  <div class="cards">
+    <div class="card white">
+      <div class="label">[ Total Queries ]</div>
+      <div class="value" id="total">-</div>
+    </div>
+    <div class="card blue">
+      <div class="label">[ Upstream ]</div>
+      <div class="value" id="upstream">-</div>
+    </div>
+    <div class="card green">
+      <div class="label">[ Cache Hits ]</div>
+      <div class="value" id="cached">-</div>
+    </div>
+    <div class="card yellow">
+      <div class="label">[ Cache Rate ]</div>
+      <div class="value" id="cache_rate">-<span class="unit">%</span></div>
+    </div>
+    <div class="card red">
+      <div class="label">[ Blocked (DGA) ]</div>
+      <div class="value" id="blocked">-</div>
+    </div>
+  </div>
+
+  <!-- query box: dig-like interface -->
+  <div class="query-box">
+    <div class="section-title">dig</div>
+    <div class="query-row">
+      <span class="prompt-prefix">$ dig @</span>
+      <input id="q-server" type="text" value="127.0.0.1:5300" spellcheck="false" title="DNS 服务器地址，格式: host[:port]" />
+      <input id="q-domain" type="text" placeholder="www.baidu.com" spellcheck="false" autofocus />
+      <select id="q-type">
+        <option>A</option>
+        <option>AAAA</option>
+        <option>CNAME</option>
+        <option>MX</option>
+        <option>TXT</option>
+        <option>NS</option>
+      </select>
+      <button id="q-btn" onclick="sendQuery()">[ Enter ]</button>
+    </div>
+    <div class="dnssec-toggle-row">
+      <label id="dnssec-label" onclick="toggleDnssec()">
+        <span class="dnssec-toggle-indicator"></span>
+        <span>+dnssec (DNSSEC signature verification)</span>
+      </label>
+    </div>
+
+    <div id="result-area">
+      <div class="result-meta" id="result-meta"></div>
+      <div id="blocked-banner" class="blocked-banner">
+        DOMAIN FLAGGED AS MALICIOUS (DGA) — sinkholed to 0.0.0.0
+      </div>
+      <div class="result-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Name</th><th>TTL</th><th>Class</th><th>Type</th><th>Data</th>
+            </tr>
+          </thead>
+          <tbody id="result-body"></tbody>
+        </table>
+      </div>
+
+      <!-- DNSSEC verification panel -->
+      <div id="dnssec-panel" class="dnssec-panel">
+        <div class="dnssec-panel-header">DNSSEC 签名验证报告</div>
+        <div id="dnssec-pipeline" class="dnssec-pipeline"></div>
+        <div id="dnssec-badges" class="dnssec-badges"></div>
+        <div id="dnssec-status-box" class="dnssec-status-box" style="display:none"></div>
+        <div id="dnssec-chain" class="dnssec-chain"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- query log -->
+  <div class="section-title">tail -f /var/log/dns/query.log</div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Client</th>
+          <th>Domain</th>
+          <th>Type</th>
+          <th>Source</th>
+          <th>DGA Prob</th>
+        </tr>
+      </thead>
+      <tbody id="log-body">
+        <tr><td colspan="6" style="color:#00ff4122;padding:20px 12px">// waiting for queries...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="footer" id="last-updated"></div>
+
+<script>
+/* ================================================================
+   DNS Dashboard — frontend logic
+   Talks to the Flask API at http://127.0.0.1:5500
+   ================================================================ */
+
+// ── DNSSEC toggle ───────────────────────────────────────────────
+var dnssecEnabled = false;
+function toggleDnssec() {
+  dnssecEnabled = !dnssecEnabled;
+  var label = document.getElementById('dnssec-label');
+  if (dnssecEnabled) {
+    label.classList.add('active');
+  } else {
+    label.classList.remove('active');
+  }
+}
+
+// ── query form ──────────────────────────────────────────────────
+
+document.getElementById('q-domain').addEventListener('keydown', function(e) {
+  if (e.key === 'Enter') sendQuery();
+});
+
+async function sendQuery() {
+  var domain = document.getElementById('q-domain').value.trim();
+  var qtype  = document.getElementById('q-type').value;
+  var server = document.getElementById('q-server').value.trim();
+  var btn    = document.getElementById('q-btn');
+
+  if (!domain) return;
+
+  btn.disabled = true;
+  btn.textContent = '[...]';
+  document.getElementById('result-area').style.display = 'none';
+
+  try {
+    var url = '/api/query?domain=' + encodeURIComponent(domain) + '&type=' + qtype;
+    if (server) { url += '&server=' + encodeURIComponent(server); }
+    if (dnssecEnabled) { url += '&dnssec=true'; }
+    var res  = await fetch(url);
+    var data = await res.json();
+    showResult(data, domain, qtype, dnssecEnabled);
+  } catch (e) {
+    alert('Connection error: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '[ Enter ]';
+  }
+}
+
+function showResult(data, domain, qtype, dnssec) {
+  var area = document.getElementById('result-area');
+  area.style.display = 'block';
+
+  document.getElementById('result-meta').textContent =
+    ';; ' + domain + '  ' + qtype + '  @' + (data.server || '?') +
+    '  |  status: ' + data.status +
+    '  |  ' + data.elapsed_ms + ' ms  |  ' + data.answer_count + ' answer(s)';
+
+  document.getElementById('blocked-banner').style.display =
+    data.blocked ? 'block' : 'none';
+
+  var tbody = document.getElementById('result-body');
+  tbody.innerHTML = '';
+
+  function addSection(label, records) {
+    if (!records || records.length === 0) return;
+    var sep = document.createElement('tr');
+    sep.innerHTML = '<td colspan="5" class="section-label">;; ' + label + ' SECTION</td>';
+    tbody.appendChild(sep);
+    records.forEach(function(rr) {
+      var tr = document.createElement('tr');
+      // DNSSEC record types get special coloring
+      var isDnssecType = (rr.type === 'RRSIG' || rr.type === 'DNSKEY' || rr.type === 'DS' || rr.type === 'NSEC');
+      var dataColor, dataWeight;
+      if (rr.type === 'RRSIG')  { dataColor = '#00ccff'; dataWeight = '700'; }
+      else if (rr.type === 'DNSKEY') { dataColor = '#ffb347'; dataWeight = '700'; }
+      else if (rr.type === 'DS')     { dataColor = '#e0e0e0'; dataWeight = '700'; }
+      else if (rr.type === 'NSEC' || rr.type === 'NSEC3') { dataColor = '#888'; dataWeight = '400'; }
+      else if (rr.data === '0.0.0.0') { dataColor = '#ff4444'; dataWeight = '400'; }
+      else { dataColor = '#00ff41'; dataWeight = '400'; }
+      tr.innerHTML =
+        '<td style="color:#e0e0e0">' + rr.name + '</td>' +
+        '<td style="color:#888">' + rr.ttl + '</td>' +
+        '<td style="color:#666">' + rr.cls + '</td>' +
+        '<td style="color:#aaa;' + (isDnssecType ? 'font-weight:700' : '') + '">' + rr.type + '</td>' +
+        '<td style="color:' + dataColor + ';font-weight:' + dataWeight + '">' + rr.data + '</td>';
+      tbody.appendChild(tr);
+    });
+  }
+
+  addSection('ANSWER',     data.answer);
+  addSection('AUTHORITY',  data.authority);
+  addSection('ADDITIONAL', data.additional);
+
+  if (tbody.innerHTML === '') {
+    tbody.innerHTML = '<tr><td colspan="5" style="color:#00ff4122;padding:14px">;; no records returned</td></tr>';
+  }
+
+  // ── DNSSEC panel ─────────────────────────────────────────────
+  renderDnssecPanel(data, dnssec);
+}
+
+// ── DNSSEC panel rendering ──────────────────────────────────────
+
+function renderDnssecPanel(data, dnssec) {
+  var panel = document.getElementById('dnssec-panel');
+  if (!dnssec || !data.dnssec) {
+    panel.style.display = 'none';
+    return;
+  }
+  panel.style.display = 'block';
+
+  var dd = data.dnssec;
+
+  // 1. Build verification pipeline stepper
+  var pipeline = document.getElementById('dnssec-pipeline');
+  pipeline.innerHTML = _buildPipeline(dd, data.answer, data.authority, data.additional);
+
+  // 2. Record badges
+  var badges = document.getElementById('dnssec-badges');
+  var html = '';
+  var rec = dd.records;
+  if (rec.rrsig  > 0) html += '<span class="dnssec-badge rrsig">RRSIG ×'  + rec.rrsig  + '</span>';
+  if (rec.dnskey > 0) html += '<span class="dnssec-badge dnskey">DNSKEY ×' + rec.dnskey + '</span>';
+  if (rec.ds     > 0) html += '<span class="dnssec-badge ds">DS ×'         + rec.ds     + '</span>';
+  if (rec.nsec   > 0) html += '<span class="dnssec-badge nsec">NSEC ×'     + rec.nsec   + '</span>';
+  if (rec.nsec3  > 0) html += '<span class="dnssec-badge nsec">NSEC3 ×'    + rec.nsec3  + '</span>';
+  dd.algorithms.forEach(function(a) {
+    html += '<span class="dnssec-badge alg">' + a + '</span>';
+  });
+  dd.signers.forEach(function(s) {
+    html += '<span class="dnssec-badge signer">signer: ' + s + '</span>';
+  });
+  badges.innerHTML = html;
+
+  // 3. Status box
+  var statusBox = document.getElementById('dnssec-status-box');
+  if (dd.verification) {
+    var v = dd.verification;
+    statusBox.style.display = 'flex';
+    statusBox.className = 'dnssec-status-box ' + v.status;
+    var iconMap = { PASS: '✓', BOGUS: '✗', INSECURE: '○', INDETERMINATE: '?', ERROR: '!', NODATA: '∅' };
+    statusBox.innerHTML =
+      '<span class="dnssec-status-icon">' + (iconMap[v.status] || '?') + '</span>' +
+      '<div><div>' + v.label + '</div>' +
+      '<div class="dnssec-status-detail">' + v.detail + '</div></div>';
+  } else {
+    statusBox.style.display = 'none';
+  }
+
+  // 4. Trust chain diagram
+  var chain = document.getElementById('dnssec-chain');
+  if (dd.chain && dd.chain.length > 0) {
+    chain.innerHTML = _buildTrustChain(dd, data);
+  } else if (dd.verification && dd.verification.status === 'PASS') {
+    chain.innerHTML = _buildTrustChain(dd, data);
+  } else {
+    chain.innerHTML = '';
+  }
+}
+
+function _buildPipeline(dd, answer, authority, additional) {
+  var allRecs = [].concat(answer || [], authority || [], additional || []);
+  var hasRRSIG = dd.records.rrsig > 0;
+  var hasDNSKEY = dd.records.dnskey > 0;
+  var hasNSEC = dd.records.nsec > 0 || dd.records.nsec3 > 0;
+  var v = dd.verification;
+
+  var steps = [];
+
+  // Step 1: always active
+  steps.push({
+    cls: 'active',
+    num: '1',
+    title: '接收 DNS 回包',
+    detail: '解析 ' + allRecs.length + ' 条 RR 记录'
+  });
+
+  // Step 2: RRSIG check
+  if (hasRRSIG) {
+    var d2 = '发现 ' + dd.records.rrsig + ' 个 RRSIG 签名';
+    if (dd.algorithms.length > 0) d2 += '，算法: ' + dd.algorithms.join(', ');
+    steps.push({ cls: 'ok', num: '2', title: '检测 RRSIG 签名记录', detail: d2 });
+  } else if (hasNSEC) {
+    steps.push({ cls: 'warn', num: '2', title: '检测到 NSEC 否定应答',
+      detail: '域名或记录类型不存在，已证实' });
+  } else {
+    steps.push({ cls: 'dim', num: '2', title: '未发现 RRSIG 记录',
+      detail: '该域未启用 DNSSEC (INSECURE)' });
+  }
+
+  // Step 3: DNSKEY match (only if has RRSIG)
+  if (hasRRSIG) {
+    if (hasDNSKEY) {
+      var d3 = 'key_tag 匹配成功';
+      if (dd.signers.length > 0) d3 += '，签名域: ' + dd.signers.join(', ');
+      steps.push({ cls: 'ok', num: '3', title: '匹配 RRSIG → DNSKEY', detail: d3 });
+    } else {
+      steps.push({ cls: 'warn', num: '3', title: '获取签名域 DNSKEY',
+        detail: '需向上游单独查询 DNSKEY 记录' });
+    }
+  }
+
+  // Step 4: Crypto verification
+  if (hasRRSIG && v) {
+    if (v.status === 'PASS') {
+      steps.push({ cls: 'ok', num: '4', title: '加密签名验证',
+        detail: '签名有效 — 数据完整且未被篡改' });
+    } else if (v.status === 'BOGUS') {
+      steps.push({ cls: 'fail', num: '4', title: '加密签名验证',
+        detail: '签名无效 — 数据可能被篡改' });
+    } else if (v.status === 'INDETERMINATE') {
+      steps.push({ cls: 'warn', num: '4', title: '加密签名验证',
+        detail: '无法完成 — 缺少匹配的 DNSKEY' });
+    }
+  }
+
+  var html = '';
+  steps.forEach(function(s) {
+    html += '<div class="dnssec-step ' + s.cls + '">' +
+      '<div class="dnssec-step-num">' + s.num + '</div>' +
+      '<div class="dnssec-step-body">' +
+        '<div class="dnssec-step-title">' + s.title + '</div>' +
+        '<div class="dnssec-step-detail">' + s.detail + '</div>' +
+      '</div>' +
+    '</div>';
+  });
+  return html;
+}
+
+function _buildTrustChain(dd, data) {
+  var chain = dd.chain;
+  // Fallback for old API without chain data: build a static placeholder
+  if (!chain || chain.length === 0) {
+    var signers = dd.signers;
+    var zoneName = signers.length > 0 ? signers[0] : '当前查询域';
+    var html = '';
+    html += '<div class="chain-title">信任链 (Trust Chain)</div>';
+    html += '<div class="chain-node root">根 DNSKEY</div>';
+    html += '<div class="chain-label">信任锚点 — IANA Root KSK</div>';
+    html += '<div class="chain-arrow">│</div>';
+    html += '<div class="chain-arrow">▼ DS 验证</div>';
+    html += '<div class="chain-node tld">TLD 签名域 (.com / .org / ...)</div>';
+    html += '<div class="chain-arrow">│</div>';
+    html += '<div class="chain-arrow">▼ DS 验证</div>';
+    html += '<div class="chain-node zone">' + zoneName + '</div>';
+    html += '<div class="chain-arrow">│</div>';
+    html += '<div class="chain-arrow">▼ RRSIG 签名</div>';
+    html += '<div class="chain-node record">A 记录 — 数据完整性已验证</div>';
+    return html;
+  }
+
+  // Dynamic chain: chain[0] is leaf zone, chain[last] is root "."
+  var html = '';
+  html += '<div class="chain-title">信任链 (Trust Chain)</div>';
+
+  for (var i = 0; i < chain.length; i++) {
+    var zone = chain[i];
+    var isRoot = (zone === '.');
+    var isLeaf = (i === 0);
+    var isTLD = (i === chain.length - 2);  // second-to-last is TLD
+
+    // Determine CSS class
+    var cls = 'zone';
+    if (isRoot) cls = 'root';
+    else if (isTLD) cls = 'tld';
+    else if (isLeaf) cls = 'zone';
+
+    // Zone node
+    if (isRoot) {
+      html += '<div class="chain-node root">. (根域)</div>';
+      html += '<div class="chain-label">IANA Root KSK — 信任锚点</div>';
+    } else if (isTLD) {
+      html += '<div class="chain-node tld">' + zone + '</div>';
+      html += '<div class="chain-label">顶级域 (TLD) 签名域</div>';
+    } else {
+      html += '<div class="chain-node zone">' + zone + '</div>';
+      if (isLeaf) {
+        html += '<div class="chain-label">查询域签名域</div>';
+      }
+    }
+
+    // Arrow + label between nodes (except after root)
+    if (i < chain.length - 1) {
+      html += '<div class="chain-arrow">│</div>';
+      html += '<div class="chain-arrow">▲ DS 验证</div>';
+    }
+  }
+
+  // Leaf: verified record
+  html += '<div class="chain-arrow">│</div>';
+  html += '<div class="chain-arrow">▲ RRSIG 签名</div>';
+  html += '<div class="chain-node record">✓ 查询记录 — 数据完整性已验证</div>';
+
+  return html;
+}
+
+// ── live stats + log (auto-refresh every 2s) ─────────────────────
+
+function badge(source) {
+  var map = { upstream: 'badge-upstream', cache: 'badge-cache', blocked: 'badge-blocked', lb: 'badge-lb' };
+  var cls = map[source] || '';
+  return '<span class="badge ' + cls + '">' + source + '</span>';
+}
+
+async function refresh() {
+  try {
+    var statsRes = await fetch('/api/stats');
+    var s = await statsRes.json();
+    document.getElementById('total').textContent      = s.total;
+    document.getElementById('upstream').textContent   = s.upstream;
+    document.getElementById('cached').textContent     = s.cached;
+    document.getElementById('cache_rate').textContent = s.cache_rate + '%';
+    document.getElementById('blocked').textContent    = s.blocked;
+
+    document.getElementById('service-status').textContent =
+      '// connected  |  ' + s.total + ' queries served';
+
+    var rowsRes = await fetch('/api/recent');
+    var rows = await rowsRes.json();
+    var tbody = document.getElementById('log-body');
+    if (rows.length === 0) return;
+    tbody.innerHTML = rows.map(function(r) {
+      var probColor = r.source === 'blocked' ? '#ff4444' : '#00ff4155';
+      return '<tr>' +
+        '<td style="color:#00ff4166">' + r.time + '</td>' +
+        '<td style="color:#00ff4166">' + r.client_ip + '</td>' +
+        '<td style="color:#e0e0e0">' + r.qname + '</td>' +
+        '<td style="color:#aaa">' + r.qtype + '</td>' +
+        '<td>' + badge(r.source) + '</td>' +
+        '<td style="color:' + probColor + '">' + r.prob + '</td>' +
+        '</tr>';
+    }).join('');
+
+    document.getElementById('last-updated').textContent =
+      'updated: ' + new Date().toLocaleTimeString();
+  } catch(e) {
+    // server not ready yet, silently retry next tick
+  }
+}
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
